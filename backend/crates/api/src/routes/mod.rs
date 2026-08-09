@@ -1,3 +1,5 @@
+pub mod ai_assistant;
+pub mod ai_settings;
 pub mod aliases;
 pub mod api_tokens;
 pub mod audit;
@@ -183,4 +185,9 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/system/backup/trigger", post(backup::trigger))
         .route("/api/v1/audit-log", get(audit::list_audit_log))
         .route("/api/v1/audit-log/actions", get(audit::list_audit_actions))
+        .route(
+            "/api/v1/system/ai-settings",
+            get(ai_settings::get_settings).patch(ai_settings::update_settings),
+        )
+        .route("/api/v1/ai-assistant/explain", post(ai_assistant::explain))
 }

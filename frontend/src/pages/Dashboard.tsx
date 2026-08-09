@@ -11,6 +11,7 @@ import {
   YAxis,
 } from 'recharts'
 import { api, ApiError, type MetricsPoint, type QueueEntry } from '../api'
+import { ExplainWithAiButton } from '../components/ExplainWithAi'
 
 type Range = '7d' | '30d'
 
@@ -319,6 +320,9 @@ export default function Dashboard() {
             >
               30 Tage
             </button>
+          </div>
+          <div style={{ marginTop: '0.5rem' }}>
+            <ExplainWithAiButton request={{ type: 'rspamd', range }} />
           </div>
           <p className="muted" style={{ marginTop: '0.5rem', fontSize: '0.82rem' }}>
             Werte zeigen den Verlauf seit Beginn der Aufzeichnung (alle 15 Minuten ein Messpunkt) —

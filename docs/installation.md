@@ -94,3 +94,48 @@ Verifiziert per Docker-Debian-12-Simulation (systemd, echte Pakete/Build) und ei
 4. Erste Domain und Benutzer anlegen
 5. `initial-admin-credentials` nach dem ersten Login löschen oder rotieren
 6. Abnahmetest laufen lassen: `sudo bash scripts/acceptance-test.sh` (Open-Relay-, TLS-, DKIM-, Rechtetrennungs-Check; siehe docs/architecture.md, M6)
+7. Optional: KI-Diagnose-Assistenten einrichten (siehe unten)
+
+## KI-Diagnose-Assistenten einrichten (optional)
+
+Der KI-Diagnose-Assistent ("Mit KI erklären"-Buttons bei DNS/RBL/Rspamd/
+Fail2Ban/Audit-Log, siehe Admin-Panel-Seite "KI-Assistent") nutzt drei
+CLI-Anbieter — Claude Code, Codex, Antigravity (Googles Ersatz für die
+klassische Gemini CLI) — jeweils über dein bestehendes Abo, nicht über
+einen API-Key. Jeder Anbieter braucht dafür einen einmaligen, interaktiven
+Login als Systembenutzer `havenmail`, BEVOR er im Admin-Panel aktiviert
+werden kann — das kann der Installer nicht automatisieren (Browser-/
+Geräte-Code-Login).
+
+Auf dem Server, als root oder mit sudo:
+
+```bash
+# havenmails Shell ist /usr/sbin/nologin — für einen interaktiven Login
+# muss die Shell für diesen einen Aufruf erzwungen werden:
+sudo -u havenmail -H /bin/bash
+
+# Ab hier als havenmail, $HOME=/var/lib/havenmail:
+claude login                # öffnet einen Login-Link, Browser auf einem
+                             # anderen Gerät öffnen, mit dem Claude-Abo einloggen
+codex login --device-auth   # Geräte-Code-Login, funktioniert ganz ohne
+                             # Browser auf DIESEM Server
+agy login                   # Google-Kontologin, analog
+
+exit   # zurück zu root/sudo-Shell
+```
+
+Kurz testen, dass der jeweilige CLI-Aufruf tatsächlich funktioniert, bevor
+er im Admin-Panel aktiviert wird:
+
+```bash
+sudo -u havenmail HOME=/var/lib/havenmail claude -p "sag hallo" --output-format json
+sudo -u havenmail HOME=/var/lib/havenmail codex exec "sag hallo"
+sudo -u havenmail HOME=/var/lib/havenmail agy exec "sag hallo"
+```
+
+Danach im Admin-Panel unter "KI-Assistent" den jeweiligen Anbieter
+aktivieren. Alle drei Anbieter starten deaktiviert (`ai_settings`-Default,
+siehe `backend/migrations/0018_ai_settings.sql`) — ohne diesen Login schlägt
+ein Aktivierungsversuch bei der ersten "Erklären"-Anfrage lediglich mit
+einem Auth-Fehler fehl, es entstehen keine Kosten und es wird kein API-Key
+benötigt.

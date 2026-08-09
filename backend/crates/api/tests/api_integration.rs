@@ -68,6 +68,17 @@ async fn setup() -> Option<(Router, PgPool)> {
             env!("CARGO_MANIFEST_DIR").to_string() + "/../../../config",
         )),
         mail_config_lock: Arc::default(),
+        // Binärnamen sind irrelevant für die hier laufenden Tests (kein
+        // Test ruft tatsächlich eine KI-CLI auf, siehe Doc-Kommentar bei
+        // `ai_assistant_explain_rejects_when_no_provider_is_enabled` —
+        // das Ablehnen VOR jedem Subprozess-Start ist genau das Testziel).
+        ai_runtime: Arc::new(havenmail_core::ai::AiRuntimeConfig {
+            claude_bin: "claude".to_string(),
+            codex_bin: "codex".to_string(),
+            antigravity_bin: "agy".to_string(),
+            timeout: std::time::Duration::from_secs(45),
+        }),
+        ai_rate_limiter: Arc::default(),
     };
     Some((havenmail_api::build_router(state), db))
 }
@@ -2088,4 +2099,243 @@ async fn dkim_rotation_new_key_starts_pending_and_activation_switches_active_key
     let dkim_dir =
         std::env::var("HAVENMAIL_DKIM_DIR").unwrap_or_else(|_| "/etc/havenmail/dkim".to_string());
     let _ = std::fs::remove_dir_all(format!("{dkim_dir}/{domain_name}"));
+}
+
+#[tokio::test]
+async fn ai_settings_are_validated_persisted_and_super_admin_only() {
+    let Some((app, db)) = setup().await else {
+        eprintln!("HAVENMAIL_TEST_DATABASE_URL nicht gesetzt — Test übersprungen");
+        return;
+    };
+    // ai_settings ist wie security_settings eine Singleton-Zeile über die
+    // GESAMTE Testdatenbank hinweg — anders als die Uuid-basierten
+    // Domain-/Benutzernamen ist sie nicht pro Testlauf isoliert. Ein
+    // vorheriger Testlauf (oder ein anderer Test in diesem Lauf) kann sie
+    // bereits verändert haben, daher hier explizit auf den Ausgangszustand
+    // zurückgesetzt, statt (wie ein erster Versuch es tat) stillschweigend
+    // "frische" Default-Werte anzunehmen — das schlug beim zweiten Lauf
+    // gegen dieselbe Datenbank prompt fehl.
+    sqlx::query(
+        "UPDATE ai_settings SET claude_enabled = false, codex_enabled = false, \
+         antigravity_enabled = false, provider_priority = array['claude', 'codex', 'antigravity'], \
+         timeout_seconds = 45 WHERE id = 1",
+    )
+    .execute(&db)
+    .await
+    .expect("ai_settings sollte zurücksetzbar sein");
+
+    let (super_email, super_password) = bootstrap_super_admin(&db).await;
+    let super_token = login(&app, &super_email, &super_password).await;
+
+    let domain_name = format!("ai-settings-{}.test", Uuid::new_v4());
+    let (status, body) = call(
+        &app,
+        "POST",
+        "/api/v1/domains",
+        Some(&super_token),
+        Some(json!({ "name": domain_name })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    let domain_id = body["id"].as_str().unwrap().to_string();
+    let admin_password = "ai-settings-domain-admin-pw!!";
+    let (status, _) = call(
+        &app,
+        "POST",
+        &format!("/api/v1/domains/{domain_id}/users"),
+        Some(&super_token),
+        Some(json!({ "local_part": "admin", "password": admin_password, "role": "domain_admin" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let admin_token = login(&app, &format!("admin@{domain_name}"), admin_password).await;
+
+    // domain_admin darf weder lesen noch ändern.
+    let (status, _) = call(
+        &app,
+        "GET",
+        "/api/v1/system/ai-settings",
+        Some(&admin_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = call(
+        &app,
+        "PATCH",
+        "/api/v1/system/ai-settings",
+        Some(&admin_token),
+        Some(json!({ "claude_enabled": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // super_admin sieht die Default-Zeile: alle drei Provider aus, feste
+    // Standard-Reihenfolge (siehe 0018_ai_settings.sql).
+    let (status, settings) = call(
+        &app,
+        "GET",
+        "/api/v1/system/ai-settings",
+        Some(&super_token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{settings:?}");
+    assert_eq!(settings["claude_enabled"], json!(false));
+    assert_eq!(settings["codex_enabled"], json!(false));
+    assert_eq!(settings["antigravity_enabled"], json!(false));
+    assert_eq!(
+        settings["provider_priority"],
+        json!(["claude", "codex", "antigravity"])
+    );
+
+    // Unbekannter Provider-Name in provider_priority wird abgelehnt.
+    let (status, body) = call(
+        &app,
+        "PATCH",
+        "/api/v1/system/ai-settings",
+        Some(&super_token),
+        Some(json!({ "provider_priority": ["claude", "gemini"] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body:?}");
+
+    // Doppelter Eintrag wird abgelehnt.
+    let (status, body) = call(
+        &app,
+        "PATCH",
+        "/api/v1/system/ai-settings",
+        Some(&super_token),
+        Some(json!({ "provider_priority": ["claude", "claude"] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body:?}");
+
+    // timeout_seconds außerhalb 5..=180 wird abgelehnt.
+    let (status, body) = call(
+        &app,
+        "PATCH",
+        "/api/v1/system/ai-settings",
+        Some(&super_token),
+        Some(json!({ "timeout_seconds": 3 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body:?}");
+
+    // Gültige Änderung wird gespeichert und bei GET reflektiert.
+    let (status, updated) = call(
+        &app,
+        "PATCH",
+        "/api/v1/system/ai-settings",
+        Some(&super_token),
+        Some(json!({
+            "claude_enabled": true,
+            "provider_priority": ["codex", "claude"],
+            "timeout_seconds": 60,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated:?}");
+    assert_eq!(updated["claude_enabled"], json!(true));
+    assert_eq!(updated["provider_priority"], json!(["codex", "claude"]));
+    assert_eq!(updated["timeout_seconds"], json!(60));
+}
+
+/// `ai_assistant::explain` ruft in CI/normalen Testläufen NIE tatsächlich
+/// eine KI-CLI auf (die wäre nicht installiert/authentifiziert) — dieser
+/// Test deckt daher bewusst nur den Ablehnungspfad ab, der VOR jedem
+/// Subprozess-Start greift: kein Provider aktiviert. Der reale
+/// Erfolgspfad (echte CLI antwortet) ist Live-Test-only, siehe
+/// docs/architecture.md.
+#[tokio::test]
+async fn ai_assistant_explain_rejects_when_no_provider_is_enabled() {
+    let Some((app, db)) = setup().await else {
+        eprintln!("HAVENMAIL_TEST_DATABASE_URL nicht gesetzt — Test übersprungen");
+        return;
+    };
+    let (super_email, super_password) = bootstrap_super_admin(&db).await;
+    let super_token = login(&app, &super_email, &super_password).await;
+
+    // ai_settings-Default ist "alle Provider aus" — kein zusätzliches
+    // Setup nötig, um diesen Pfad zu treffen.
+    let (status, body) = call(
+        &app,
+        "POST",
+        "/api/v1/ai-assistant/explain",
+        Some(&super_token),
+        Some(json!({ "type": "fail2ban" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body:?}");
+}
+
+#[tokio::test]
+async fn ai_assistant_explain_enforces_the_same_rbac_as_the_underlying_data() {
+    let Some((app, db)) = setup().await else {
+        eprintln!("HAVENMAIL_TEST_DATABASE_URL nicht gesetzt — Test übersprungen");
+        return;
+    };
+    let (super_email, super_password) = bootstrap_super_admin(&db).await;
+    let super_token = login(&app, &super_email, &super_password).await;
+
+    let domain_name = format!("ai-rbac-{}.test", Uuid::new_v4());
+    let (status, body) = call(
+        &app,
+        "POST",
+        "/api/v1/domains",
+        Some(&super_token),
+        Some(json!({ "name": domain_name })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    let domain_id = body["id"].as_str().unwrap().to_string();
+
+    let other_domain_name = format!("ai-rbac-other-{}.test", Uuid::new_v4());
+    let (status, other_body) = call(
+        &app,
+        "POST",
+        "/api/v1/domains",
+        Some(&super_token),
+        Some(json!({ "name": other_domain_name })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{other_body:?}");
+    let other_domain_id = other_body["id"].as_str().unwrap().to_string();
+
+    let admin_password = "ai-rbac-domain-admin-pw!!";
+    let (status, _) = call(
+        &app,
+        "POST",
+        &format!("/api/v1/domains/{other_domain_id}/users"),
+        Some(&super_token),
+        Some(json!({ "local_part": "admin", "password": admin_password, "role": "domain_admin" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let admin_token = login(&app, &format!("admin@{other_domain_name}"), admin_password).await;
+
+    // domain_admin einer ANDEREN Domain darf DNS der fremden Domain nicht
+    // erklären lassen — dieselbe Regel wie der zugrunde liegende
+    // /dns-check-Endpunkt (fetch_domain_or_404-Äquivalent liefert
+    // ApiError::NotFound statt Forbidden, kein Enumerations-Signal).
+    let (status, body) = call(
+        &app,
+        "POST",
+        "/api/v1/ai-assistant/explain",
+        Some(&admin_token),
+        Some(json!({ "type": "dns", "domain_id": domain_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body:?}");
+
+    // Systemweite Diagnosetypen (Fail2Ban) bleiben super_admin vorbehalten.
+    let (status, body) = call(
+        &app,
+        "POST",
+        "/api/v1/ai-assistant/explain",
+        Some(&admin_token),
+        Some(json!({ "type": "fail2ban" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body:?}");
 }

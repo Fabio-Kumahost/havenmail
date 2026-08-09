@@ -371,6 +371,30 @@ export interface BackupStatus {
   history: BackupHistoryEntry[]
 }
 
+export interface AiSettings {
+  claude_enabled: boolean
+  codex_enabled: boolean
+  antigravity_enabled: boolean
+  provider_priority: string[]
+  timeout_seconds: number
+  updated_at: string
+}
+
+/** Muss mit dem `#[serde(tag = "type")]`-Discriminator in
+ * `routes/ai_assistant.rs::ExplainRequest` übereinstimmen. */
+export type ExplainRequest =
+  | { type: 'dns'; domain_id: string }
+  | { type: 'rbl' }
+  | { type: 'rspamd'; range?: '7d' | '30d' }
+  | { type: 'fail2ban' }
+  | { type: 'audit_entry'; entry_id: string }
+
+export interface ExplainResponse {
+  answered_by: string
+  text: string
+  fallback_from: string[]
+}
+
 export const api = {
   login: (email: string, password: string, totp_code?: string) =>
     request<LoginResult>('POST', '/api/v1/auth/login', { email, password, totp_code }),
@@ -548,6 +572,15 @@ export const api = {
   backup: {
     status: () => request<BackupStatus>('GET', '/api/v1/system/backup'),
     trigger: () => request<{ status: string }>('POST', '/api/v1/system/backup/trigger'),
+  },
+  aiSettings: {
+    get: () => request<AiSettings>('GET', '/api/v1/system/ai-settings'),
+    update: (patch: Partial<AiSettings>) =>
+      request<AiSettings>('PATCH', '/api/v1/system/ai-settings', patch),
+  },
+  aiAssistant: {
+    explain: (req: ExplainRequest) =>
+      request<ExplainResponse>('POST', '/api/v1/ai-assistant/explain', req),
   },
 }
 
