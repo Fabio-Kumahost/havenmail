@@ -37,7 +37,11 @@ fn is_valid_hostname_label(label: &str) -> bool {
     let bytes = label.as_bytes();
     let starts_ok = bytes[0].is_ascii_alphanumeric();
     let ends_ok = bytes[bytes.len() - 1].is_ascii_alphanumeric();
-    starts_ok && ends_ok && bytes.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'-')
+    starts_ok
+        && ends_ok
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'-')
 }
 
 /// Prüft den Lokalteil einer Mailbox-Adresse (der Teil vor dem `@`): 1–64
@@ -58,9 +62,9 @@ pub fn is_valid_mailbox_local_part(local_part: &str) -> bool {
     if local_part.contains("..") {
         return false;
     }
-    bytes
-        .iter()
-        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'+' | b'-'))
+    bytes.iter().all(|b| {
+        b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'+' | b'-')
+    })
 }
 
 #[cfg(test)]
@@ -87,7 +91,10 @@ mod tests {
         assert!(!is_valid_domain_name(".example"));
         assert!(!is_valid_domain_name("example."));
         assert!(!is_valid_domain_name("ü.example")); // non-ASCII muss als Punycode kommen
-        assert!(!is_valid_domain_name(&format!("{}.example", "a".repeat(64))));
+        assert!(!is_valid_domain_name(&format!(
+            "{}.example",
+            "a".repeat(64)
+        )));
         assert!(!is_valid_domain_name(&format!(
             "{}.example",
             "a.".repeat(130)

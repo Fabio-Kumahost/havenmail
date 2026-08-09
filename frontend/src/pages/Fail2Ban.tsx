@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, ApiError, type Fail2banStatus } from '../api'
+import { ExplainWithAiButton } from '../components/ExplainWithAi'
 
 const JAIL_LABELS: Record<string, string> = {
   sshd: 'SSH',
@@ -75,6 +76,9 @@ export default function Fail2Ban() {
                 alle 30s)
               </span>
             </p>
+            <div style={{ marginTop: '0.75rem' }}>
+              <ExplainWithAiButton request={{ type: 'fail2ban' }} />
+            </div>
           </div>
           {status.jails.map((jail) => (
             <div className="card" key={jail.name}>

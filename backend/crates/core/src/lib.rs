@@ -5,6 +5,7 @@
 //! orchestriert nur (Config-Rendering, DB-Zugriff, Auth-Primitive über
 //! etablierte Bibliotheken). Siehe docs/architecture.md im Repo-Root.
 
+pub mod ai;
 pub mod audit;
 pub mod auth;
 pub mod bootstrap;

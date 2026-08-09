@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, ApiError, type AuditLogEntry } from '../api'
+import { ExplainWithAiButton } from '../components/ExplainWithAi'
 
 /**
  * Kurzfassung von `before`/`after` für die Übersichtstabelle — z. B. die
@@ -136,6 +137,7 @@ export default function AuditLog() {
                     <th>Ziel</th>
                     <th>Details</th>
                     <th>IP</th>
+                    <th></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -146,6 +148,9 @@ export default function AuditLog() {
                       <td>{entry.target}</td>
                       <td className="muted">{summarizeDetails(entry.after ?? entry.before)}</td>
                       <td>{entry.ip ?? '—'}</td>
+                      <td>
+                        <ExplainWithAiButton request={{ type: 'audit_entry', entry_id: entry.id }} />
+                      </td>
                     </tr>
                   ))}
                 </tbody>

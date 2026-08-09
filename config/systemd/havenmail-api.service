@@ -34,6 +34,14 @@ ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
 ReadWritePaths=/var/lib/havenmail /var/log/havenmail /etc/rspamd/local.d /var/mail/havenmail /etc/havenmail/dkim
+# KEINE weitere ReadWritePaths-Ergänzung nötig für den KI-Diagnose-
+# Assistenten (siehe havenmail_core::ai, routes/ai_assistant.rs): dessen
+# CLI-Subprozesse (claude/codex/agy) brauchen Lese-/Schreibzugriff auf
+# ihre eigenen Credential-Caches unter $HOME/.claude, $HOME/.codex,
+# $HOME/.antigravity — und $HOME dieses Prozesses (User=havenmail) ist
+# bereits /var/lib/havenmail (siehe scripts/lib/common.sh, useradd
+# --home-dir), das oben schon in ReadWritePaths steht. Bitte NICHT wieder
+# entfernen in dem Glauben, es sei ungenutzt.
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true

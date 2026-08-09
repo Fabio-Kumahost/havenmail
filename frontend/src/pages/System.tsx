@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, ApiError, type SystemStatus } from '../api'
+import { ExplainWithAiButton } from '../components/ExplainWithAi'
 
 /**
  * Dienststatus der orchestrierten Mail-Engines (M5) — nur für super_admin
@@ -94,6 +95,11 @@ export default function System() {
       {status && (
         <div className="card">
           <h2>Zustellbarkeit (RBL-Listen)</h2>
+          {status.rbl.length > 0 && (
+            <div style={{ marginBottom: '0.75rem' }}>
+              <ExplainWithAiButton request={{ type: 'rbl' }} />
+            </div>
+          )}
           {status.rbl.length === 0 ? (
             <p className="muted">
               Noch keine Daten — <code>havenmail-cli notify-check</code> läuft alle 5 Minuten und

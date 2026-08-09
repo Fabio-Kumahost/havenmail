@@ -4,6 +4,29 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.0.0/), Ve
 
 ## [Unreleased]
 
+### Neu: KI-Diagnose-Assistent (Phase 1)
+"Mit KI erklären"-Buttons bei DNS-/DKIM-/RBL-Prüfungen, Rspamd-Kennzahlen,
+Fail2Ban-Status und einzelnen Audit-Log-Einträgen — erklärt bereits
+vorhandene Diagnosedaten in einfacher Sprache über Claude Code, Codex
+und/oder Antigravity (Googles Ersatz für die klassische, seit 18.06.2026
+für Einzelnutzer eingestellte Gemini-CLI-Abo-Anmeldung). Bewusst nur über
+das jeweils bestehende Abo (kein API-Key, keine nutzungsbasierte
+Abrechnung) — dafür braucht jeder Anbieter einen einmaligen, interaktiven
+CLI-Login als Systembenutzer `havenmail` (siehe docs/installation.md,
+Abschnitt "KI-Diagnose-Assistenten einrichten"), bevor er im neuen
+Admin-Panel-Bereich "KI-Assistent" aktiviert werden kann; alle drei
+Provider starten deaktiviert. Reines Prompt-rein/Text-raus — die CLIs
+bekommen keinerlei Tool-/Shell-/Dateizugriff auf den Server, das Backend
+sammelt alle Kontextdaten selbst und schickt sie als längenbegrenzten
+Text-Prompt (mit expliziter Markierung potenziell fremdgesteuerter Werte
+wie DNS-TXT-Records als "keine Anweisung", siehe
+`havenmail_core::ai::prompt`); die Antwort landet nie in einer
+privilegierten Aktion, nur als reiner Text im UI. Fallback-Reihenfolge
+zwischen den aktivierten Anbietern, pro-Actor- und globales
+Kontingent-Rate-Limiting (geteiltes Abo-Kontingent), Timeout um jeden
+CLI-Aufruf (bisher gab es dafür im ganzen Code kein Vorbild — jeder
+andere Subprozess-Aufruf hier kann theoretisch unbegrenzt hängen).
+
 ### Verifiziert: vollständiger Installer-Durchlauf auf Debian 13 / Dovecot 2.4
 Nach den parallel entwickelten Dovecot-2.4-Kompatibilitätsfixes (Postfix-Pfade, Dovecot-Listener-Syntax, TLS-Einstellungen, Cipher-Präferenz, `ssl_server_cert_file`-Pfad) end-to-end in einer Debian-13-Container-Simulation (systemd als PID 1) bestätigt: kompletter `curl | bash --unattended`-Ablauf inkl. Rust-/Frontend-Build, Config-Rendering mit den Dovecot-2.4-Patches, alle 7 Dienste (`postfix`, `dovecot`, `rspamd`, `clamav-daemon`, `nginx`, `fail2ban`, `havenmail-api`) aktiv, Admin-Bootstrap und erfolgreicher Login (HTTP 200). TLS-Ausstellung war dabei simuliert (kein echtes DNS im Container) — auf der echten VM des Nutzers mit echtem DNS noch zu bestätigen. Kleiner kosmetischer Fund dabei: nginx auf Debian 13 warnt (nicht fehlerhaft) vor der veralteten `listen ... http2`-Syntax — funktioniert weiterhin, aber ein Update auf die neue `http2 on;`-Direktive (mit Versions-Unterscheidung wie bei den Dovecot-Patches) wäre eine spätere Politur.
 

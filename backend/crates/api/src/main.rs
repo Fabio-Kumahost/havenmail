@@ -31,6 +31,25 @@ async fn main() {
     let config_dir = std::env::var("HAVENMAIL_CONFIG_DIR")
         .unwrap_or_else(|_| "/opt/havenmail/config".to_string());
 
+    // KI-Diagnose-Assistent: nur Binärpfade + Default-Timeout (Infra-
+    // Config), OB/welche Provider aktiv sind steuert `ai_settings`
+    // (Postgres, laufzeit-editierbar über das Admin-Panel). Bare
+    // Binärnamen als Default lösen über $PATH auf; ein Admin, der die
+    // CLIs woanders installiert hat, überschreibt sie einzeln.
+    let ai_runtime = havenmail_core::ai::AiRuntimeConfig {
+        claude_bin: std::env::var("HAVENMAIL_AI_CLAUDE_BIN")
+            .unwrap_or_else(|_| "claude".to_string()),
+        codex_bin: std::env::var("HAVENMAIL_AI_CODEX_BIN").unwrap_or_else(|_| "codex".to_string()),
+        antigravity_bin: std::env::var("HAVENMAIL_AI_ANTIGRAVITY_BIN")
+            .unwrap_or_else(|_| "agy".to_string()),
+        timeout: std::time::Duration::from_secs(
+            std::env::var("HAVENMAIL_AI_TIMEOUT_SECONDS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(45),
+        ),
+    };
+
     let db = havenmail_core::db::connect(&database_url)
         .await
         .expect("Datenbankverbindung fehlgeschlagen");
@@ -47,6 +66,8 @@ async fn main() {
         login_rate_limiter: Arc::default(),
         config_dir: Arc::new(std::path::PathBuf::from(config_dir)),
         mail_config_lock: Arc::default(),
+        ai_runtime: Arc::new(ai_runtime),
+        ai_rate_limiter: Arc::default(),
     };
 
     let app = havenmail_api::build_router(state);

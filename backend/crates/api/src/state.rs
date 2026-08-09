@@ -1,4 +1,5 @@
-use crate::rate_limit::LoginRateLimiter;
+use crate::rate_limit::{AiRateLimiter, LoginRateLimiter};
+use havenmail_core::ai::AiRuntimeConfig;
 use havenmail_core::auth::jwt::JwtIssuer;
 use sqlx::PgPool;
 use std::path::PathBuf;
@@ -32,4 +33,14 @@ pub struct AppState {
     /// `havenmail_core::audit::record`, nur prozesslokal statt DB-weit, da
     /// nur ein API-Prozess je Installation läuft.
     pub mail_config_lock: Arc<Mutex<()>>,
+    /// Installationsweite KI-CLI-Binärpfade + Timeout (`HAVENMAIL_AI_*`) —
+    /// Infra-Config wie `mail_hostname`, nicht in Postgres, siehe
+    /// `havenmail_core::ai` und `routes/ai_settings.rs` (dort steht nur
+    /// enabled/disabled + Reihenfolge, das ändert sich zur Laufzeit).
+    pub ai_runtime: Arc<AiRuntimeConfig>,
+    /// Prozesslokaler Kontingent-/Missbrauchsschutz für
+    /// `/api/v1/ai-assistant/explain` — analog `login_rate_limiter`, aber
+    /// pro Actor UND global, da sich alle Admins ein gemeinsames
+    /// Abo-Kontingent teilen (siehe `rate_limit::AiRateLimiter`).
+    pub ai_rate_limiter: Arc<AiRateLimiter>,
 }

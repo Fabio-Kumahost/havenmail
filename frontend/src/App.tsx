@@ -7,7 +7,9 @@
  * (Dienststatus der Mail-Engines), Audit-Log-Ansicht (domänen-gescoped für
  * domain_admin), Spam-/Virenschutz-Einstellungen, Selbstbedienungs-
  * Passwortänderung, 2FA, Sitzungsverwaltung, API-Keys, Fail2Ban, Backup,
- * CSV-Import/Export, RBL-Monitoring, domänenübergreifende Übersicht.
+ * CSV-Import/Export, RBL-Monitoring, domänenübergreifende Übersicht,
+ * KI-Diagnose-Assistent (Phase 1: Admin-Diagnose, "Mit KI erklären" bei
+ * DNS/RBL/Rspamd/Fail2Ban/Audit-Log).
  * Weiterhin offen: Zustellfehler-Auswertung. Siehe CHANGELOG.md für den
  * genauen Stand.
  */
@@ -29,6 +31,7 @@ import Fail2Ban from './pages/Fail2Ban'
 import Backup from './pages/Backup'
 import Branding from './pages/Branding'
 import Account from './pages/Account'
+import AiSettingsPage from './pages/AiSettings'
 import './App.css'
 
 function App() {
@@ -46,6 +49,7 @@ function App() {
                 <Route path="/domains/:domainId" element={<DomainDetail />} />
                 <Route path="/spam-settings" element={<SpamSettings />} />
                 <Route path="/virus-settings" element={<VirusSettings />} />
+                <Route path="/ai-settings" element={<AiSettingsPage />} />
                 <Route path="/fail2ban" element={<Fail2Ban />} />
                 <Route path="/backup" element={<Backup />} />
                 <Route path="/branding" element={<Branding />} />

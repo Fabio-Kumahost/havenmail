@@ -11,6 +11,7 @@ import {
   type ImportResponse,
   ApiError,
 } from '../api'
+import { ExplainWithAiButton } from '../components/ExplainWithAi'
 
 /**
  * Aktuelle Mindestpasswortlänge (super_admin-konfigurierbar unter
@@ -598,7 +599,8 @@ function DnsSection({ domainId, onError }: { domainId: string; onError: (msg: st
       <div style={{ marginTop: '1rem' }}>
         <button onClick={onCheck} disabled={checking}>
           {checking ? 'Prüfe…' : 'DNS jetzt prüfen'}
-        </button>
+        </button>{' '}
+        <ExplainWithAiButton request={{ type: 'dns', domain_id: domainId }} />
         {checkResults && (
           <div className="table-wrap" style={{ marginTop: '0.75rem' }}>
             <table className="data-table">
