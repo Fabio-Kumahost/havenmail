@@ -153,6 +153,12 @@ export interface UserStorage {
   bytes: number | null
 }
 
+/** Domänenübergreifende Nutzerliste, siehe routes/users.rs::list_all_users
+ *  (super_admin-only). */
+export interface UserWithDomain extends User {
+  domain_name: string
+}
+
 export interface ImportRowError {
   row: number
   local_part: string
@@ -425,10 +431,13 @@ export const api = {
   },
   users: {
     list: (domainId: string) => request<User[]>('GET', `/api/v1/domains/${domainId}/users`),
+    listAll: () => request<UserWithDomain[]>('GET', '/api/v1/users'),
     create: (domainId: string, local_part: string, password: string, role: string) =>
       request<User>('POST', `/api/v1/domains/${domainId}/users`, { local_part, password, role }),
-    update: (id: string, patch: { is_active?: boolean; password?: string; quota_bytes?: number }) =>
-      request<User>('PATCH', `/api/v1/users/${id}`, patch),
+    update: (
+      id: string,
+      patch: { is_active?: boolean; password?: string; quota_bytes?: number; role?: string },
+    ) => request<User>('PATCH', `/api/v1/users/${id}`, patch),
     delete: (id: string) => request<void>('DELETE', `/api/v1/users/${id}`),
     storage: (domainId: string) =>
       request<UserStorage[]>('GET', `/api/v1/domains/${domainId}/users/storage`),
@@ -572,6 +581,8 @@ export const api = {
   backup: {
     status: () => request<BackupStatus>('GET', '/api/v1/system/backup'),
     trigger: () => request<{ status: string }>('POST', '/api/v1/system/backup/trigger'),
+    delete: (filename: string) =>
+      request<{ status: string }>('DELETE', `/api/v1/system/backup/${encodeURIComponent(filename)}`),
   },
   aiSettings: {
     get: () => request<AiSettings>('GET', '/api/v1/system/ai-settings'),

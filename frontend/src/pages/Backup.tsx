@@ -18,6 +18,7 @@ export default function Backup() {
   const [error, setError] = useState<string | null>(null)
   const [forbidden, setForbidden] = useState(false)
   const [triggering, setTriggering] = useState(false)
+  const [deleting, setDeleting] = useState<string | null>(null)
 
   function reload() {
     api.backup
@@ -37,6 +38,22 @@ export default function Backup() {
     const interval = setInterval(reload, 15_000)
     return () => clearInterval(interval)
   }, [])
+
+  async function onDelete(filename: string) {
+    if (!window.confirm(`Backup "${filename}" endgültig löschen? Das kann nicht rückgängig gemacht werden.`)) {
+      return
+    }
+    setDeleting(filename)
+    setError(null)
+    try {
+      await api.backup.delete(filename)
+      reload()
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Backup konnte nicht gelöscht werden')
+    } finally {
+      setDeleting(null)
+    }
+  }
 
   async function onTrigger() {
     setTriggering(true)
@@ -112,6 +129,7 @@ export default function Backup() {
                     <th>Datei</th>
                     <th>Größe</th>
                     <th>Erstellt</th>
+                    <th></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -122,6 +140,15 @@ export default function Backup() {
                       </td>
                       <td>{formatBytes(entry.size_bytes)}</td>
                       <td>{new Date(entry.created_at).toLocaleString('de-DE')}</td>
+                      <td>
+                        <button
+                          className="btn-danger"
+                          onClick={() => onDelete(entry.filename)}
+                          disabled={deleting === entry.filename}
+                        >
+                          {deleting === entry.filename ? 'Lösche…' : 'Löschen'}
+                        </button>
+                      </td>
                     </tr>
                   ))}
                 </tbody>

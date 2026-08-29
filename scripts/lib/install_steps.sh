@@ -585,6 +585,10 @@ havenmail_install_systemd_units() {
     /etc/systemd/system/havenmail-backup.timer
   install -m 0644 "${HAVENMAIL_REPO_DIR}/config/systemd/havenmail-backup-trigger.path" \
     /etc/systemd/system/havenmail-backup-trigger.path
+  install -m 0644 "${HAVENMAIL_REPO_DIR}/config/systemd/havenmail-backup-delete.service" \
+    /etc/systemd/system/havenmail-backup-delete.service
+  install -m 0644 "${HAVENMAIL_REPO_DIR}/config/systemd/havenmail-backup-delete.path" \
+    /etc/systemd/system/havenmail-backup-delete.path
   install -m 0644 "${HAVENMAIL_REPO_DIR}/config/systemd/havenmail-notify-check.service" \
     /etc/systemd/system/havenmail-notify-check.service
   install -m 0644 "${HAVENMAIL_REPO_DIR}/config/systemd/havenmail-notify-check.timer" \
@@ -599,6 +603,7 @@ havenmail_install_systemd_units() {
   systemctl enable --quiet --now havenmail-fail2ban-unban.path
   systemctl enable --quiet --now havenmail-backup.timer
   systemctl enable --quiet --now havenmail-backup-trigger.path
+  systemctl enable --quiet --now havenmail-backup-delete.path
   systemctl enable --quiet --now havenmail-notify-check.timer
 
 }

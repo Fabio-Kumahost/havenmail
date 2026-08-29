@@ -23,6 +23,7 @@ import Dashboard from './pages/Dashboard'
 import Overview from './pages/Overview'
 import Domains from './pages/Domains'
 import DomainDetail from './pages/DomainDetail'
+import Users from './pages/Users'
 import System from './pages/System'
 import AuditLog from './pages/AuditLog'
 import SpamSettings from './pages/SpamSettings'
@@ -47,6 +48,7 @@ function App() {
                 <Route path="/overview" element={<Overview />} />
                 <Route path="/domains" element={<Domains />} />
                 <Route path="/domains/:domainId" element={<DomainDetail />} />
+                <Route path="/users" element={<Users />} />
                 <Route path="/spam-settings" element={<SpamSettings />} />
                 <Route path="/virus-settings" element={<VirusSettings />} />
                 <Route path="/ai-settings" element={<AiSettingsPage />} />

@@ -51,6 +51,28 @@ fn is_valid_hostname_label(label: &str) -> bool {
 /// Teilstring — genau das, was Dovecots `%n`-Pfad-Expansion (siehe
 /// `config/dovecot/10-mail.conf.tera`) außerhalb des vorgesehenen
 /// Maildir-Bereichs auflösen könnte.
+/// Prüft einen Backup-Archivnamen gegen Havenmails eigenes Namensschema
+/// (`havenmail-<UTC-Zeitstempel YYYYMMDDTHHMMSSZ>.tar.gz`, optional mit
+/// `.gpg`-Suffix bei gpg-verschlüsselten Archiven, siehe
+/// `backup_steps.sh::havenmail_backup_create`). Analog zu
+/// `is_valid_mailbox_local_part`: eine reine Zeichen-Whitelist statt nur
+/// "kein `/`", damit ein Löschauftrag (`routes/backup.rs`) niemals
+/// irgendetwas außerhalb des Backup-Verzeichnisses treffen kann — der
+/// root-eigene Trigger-Dienst löscht sonst mit vollen Rechten.
+pub fn is_valid_backup_filename(name: &str) -> bool {
+    let stem = name.strip_suffix(".tar.gz.gpg").or_else(|| name.strip_suffix(".tar.gz"));
+    let Some(ts) = stem.and_then(|s| s.strip_prefix("havenmail-")) else {
+        return false;
+    };
+    // YYYYMMDDTHHMMSSZ: genau 15 Ziffern, umschlossen von 'T' und 'Z'.
+    let bytes = ts.as_bytes();
+    bytes.len() == 16
+        && bytes[8] == b'T'
+        && bytes[15] == b'Z'
+        && bytes[..8].iter().all(u8::is_ascii_digit)
+        && bytes[9..15].iter().all(u8::is_ascii_digit)
+}
+
 pub fn is_valid_mailbox_local_part(local_part: &str) -> bool {
     if local_part.is_empty() || local_part.len() > 64 {
         return false;
@@ -121,5 +143,22 @@ mod tests {
         assert!(!is_valid_mailbox_local_part("Uppercase"));
         assert!(!is_valid_mailbox_local_part("space here"));
         assert!(!is_valid_mailbox_local_part(&"a".repeat(65)));
+    }
+
+    #[test]
+    fn accepts_ordinary_backup_filenames() {
+        assert!(is_valid_backup_filename("havenmail-20260829T030305Z.tar.gz"));
+        assert!(is_valid_backup_filename("havenmail-20260829T030305Z.tar.gz.gpg"));
+    }
+
+    #[test]
+    fn rejects_malformed_or_path_traversing_backup_filenames() {
+        assert!(!is_valid_backup_filename(""));
+        assert!(!is_valid_backup_filename("../../etc/passwd"));
+        assert!(!is_valid_backup_filename("havenmail-20260829T030305Z.tar.gz/../evil"));
+        assert!(!is_valid_backup_filename("havenmail-20260829T030305Z.tgz"));
+        assert!(!is_valid_backup_filename("havenmail-20260829030305.tar.gz"));
+        assert!(!is_valid_backup_filename("other-20260829T030305Z.tar.gz"));
+        assert!(!is_valid_backup_filename("havenmail-2026-08-29T03:03:05Z.tar.gz"));
     }
 }
