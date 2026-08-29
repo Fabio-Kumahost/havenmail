@@ -270,6 +270,7 @@ function UserRow({
   const [changingPassword, setChangingPassword] = useState(false)
   const [newPassword, setNewPassword] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [changingRole, setChangingRole] = useState(false)
   const minLength = usePasswordMinLength()
 
   async function onSavePassword(e: FormEvent) {
@@ -286,13 +287,32 @@ function UserRow({
     }
   }
 
+  async function onRoleChange(newRole: string) {
+    if (newRole === user.role) return
+    setChangingRole(true)
+    try {
+      await api.users.update(user.id, { role: newRole })
+      onReload()
+    } catch (err) {
+      onError(err instanceof ApiError ? err.message : 'Rolle konnte nicht geändert werden')
+    } finally {
+      setChangingRole(false)
+    }
+  }
+
   return (
     <>
       <tr>
         <td>
           {user.local_part}@{domainName}
         </td>
-        <td>{user.role}</td>
+        <td>
+          <select value={user.role} onChange={(e) => onRoleChange(e.target.value)} disabled={changingRole}>
+            <option value="user">user</option>
+            <option value="domain_admin">domain_admin</option>
+            <option value="super_admin">super_admin</option>
+          </select>
+        </td>
         <td>
           <span className={`badge badge-${user.is_active ? 'ready' : 'not_ready'}`}>
             {user.is_active ? 'aktiv' : 'gesperrt'}

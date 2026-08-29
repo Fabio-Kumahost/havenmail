@@ -122,6 +122,46 @@ pub async fn list_users(
     Ok(Json(users))
 }
 
+#[derive(Debug, FromRow, Serialize)]
+pub struct UserWithDomain {
+    pub id: Uuid,
+    pub domain_id: Uuid,
+    pub domain_name: String,
+    pub local_part: String,
+    pub role: String,
+    pub quota_bytes: Option<i64>,
+    pub is_active: bool,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// Domänenübergreifende Nutzerliste fürs Admin-Panel (neue "Benutzer"-
+/// Seite) — anders als `list_users` (pro Domain, für Domain-Verwalter) ist
+/// das hier bewusst `super_admin`-only: erst hier sieht man auf einen
+/// Blick, wer im gesamten System welche Rolle hat, um z. B. gezielt einen
+/// weiteren `super_admin` zu ernennen. `ManageSystemSettings` statt
+/// `ManageDomainUsers`, weil Letzteres domänen-gescoped ist und ein
+/// `domain_admin` damit sonst versehentlich fremde Domains sähe.
+pub async fn list_all_users(
+    State(state): State<AppState>,
+    AuthUser(actor): AuthUser,
+) -> ApiResult<Json<Vec<UserWithDomain>>> {
+    if !actor.can(Action::ManageSystemSettings, None) {
+        return Err(ApiError::Forbidden);
+    }
+    let users: Vec<UserWithDomain> = sqlx::query_as(
+        r#"
+        SELECT u.id, u.domain_id, d.name as domain_name, u.local_part,
+               u.role::text as role, u.quota_bytes, u.is_active, u.created_at
+        FROM users u
+        JOIN domains d ON d.id = u.domain_id
+        ORDER BY d.name, u.local_part
+        "#,
+    )
+    .fetch_all(&state.db)
+    .await?;
+    Ok(Json(users))
+}
+
 #[derive(Debug, Serialize)]
 pub struct UserStorage {
     pub id: Uuid,
@@ -197,6 +237,11 @@ pub struct UpdateUserRequest {
     pub password: Option<String>,
     pub is_active: Option<bool>,
     pub quota_bytes: Option<i64>,
+    /// Rollenwechsel (z. B. einen `user` zum `domain_admin` befördern).
+    /// Dieselben Einschränkungen wie bei `create_user`: nur ein
+    /// Domain-Verwalter darf das überhaupt setzen, und nur ein
+    /// `super_admin` darf ein Konto zum `super_admin` machen.
+    pub role: Option<String>,
 }
 
 pub async fn update_user(
@@ -212,9 +257,12 @@ pub async fn update_user(
     if !is_self && !is_domain_manager {
         return Err(ApiError::NotFound);
     }
-    // Nur Domain-Verwalter dürfen Aktivierungsstatus/Quota ändern, nicht der
-    // Nutzer selbst (verhindert Selbst-Reaktivierung eines gesperrten Kontos).
-    if (req.is_active.is_some() || req.quota_bytes.is_some()) && !is_domain_manager {
+    // Nur Domain-Verwalter dürfen Aktivierungsstatus/Quota/Rolle ändern,
+    // nicht der Nutzer selbst (verhindert Selbst-Reaktivierung eines
+    // gesperrten Kontos bzw. Selbst-Beförderung).
+    if (req.is_active.is_some() || req.quota_bytes.is_some() || req.role.is_some())
+        && !is_domain_manager
+    {
         return Err(ApiError::Forbidden);
     }
     if let Some(ref pw) = req.password {
@@ -223,6 +271,32 @@ pub async fn update_user(
             return Err(ApiError::BadRequest(format!(
                 "Passwort muss mindestens {min_len} Zeichen haben"
             )));
+        }
+    }
+    if let Some(ref new_role) = req.role {
+        if !["super_admin", "domain_admin", "user"].contains(&new_role.as_str()) {
+            return Err(ApiError::BadRequest("ungültige Rolle".to_string()));
+        }
+        // Wie bei create_user: ein domain_admin darf keine super_admin-Konten
+        // erzeugen (Schutz vor Rechteausweitung über die eigene Domain hinaus).
+        if new_role == "super_admin" && actor.role != Role::SuperAdmin {
+            return Err(ApiError::Forbidden);
+        }
+        // Verhindert, dass der letzte verbleibende super_admin (versehentlich
+        // oder über ein kompromittiertes Domain-Admin-Konto) degradiert wird
+        // und das System dadurch ohne Systemadministrator zurückbleibt.
+        if current.role == "super_admin" && new_role != "super_admin" {
+            let remaining_super_admins: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM users WHERE role = 'super_admin'::havenmail_user_role AND id != $1",
+            )
+            .bind(user_id)
+            .fetch_one(&state.db)
+            .await?;
+            if remaining_super_admins == 0 {
+                return Err(ApiError::BadRequest(
+                    "letzter verbleibender super_admin kann nicht degradiert werden".to_string(),
+                ));
+            }
         }
     }
 
@@ -234,11 +308,12 @@ pub async fn update_user(
     };
     let is_active = req.is_active.unwrap_or(current.is_active);
     let quota_bytes = req.quota_bytes.or(current.quota_bytes);
+    let role = req.role.as_deref().unwrap_or(current.role.as_str());
 
     let user: User = if let Some(hash) = new_password_hash {
         sqlx::query_as(
             r#"
-            UPDATE users SET password_hash = $2, is_active = $3, quota_bytes = $4
+            UPDATE users SET password_hash = $2, is_active = $3, quota_bytes = $4, role = $5::havenmail_user_role
             WHERE id = $1
             RETURNING id, domain_id, local_part, role::text as role, quota_bytes, is_active, created_at
             "#,
@@ -247,12 +322,13 @@ pub async fn update_user(
         .bind(hash)
         .bind(is_active)
         .bind(quota_bytes)
+        .bind(role)
         .fetch_one(&state.db)
         .await?
     } else {
         sqlx::query_as(
             r#"
-            UPDATE users SET is_active = $2, quota_bytes = $3
+            UPDATE users SET is_active = $2, quota_bytes = $3, role = $4::havenmail_user_role
             WHERE id = $1
             RETURNING id, domain_id, local_part, role::text as role, quota_bytes, is_active, created_at
             "#,
@@ -260,6 +336,7 @@ pub async fn update_user(
         .bind(user_id)
         .bind(is_active)
         .bind(quota_bytes)
+        .bind(role)
         .fetch_one(&state.db)
         .await?
     };
@@ -269,6 +346,8 @@ pub async fn update_user(
     // aus den obigen User-Structs übernimmt — die enthalten kein Passwortfeld).
     let action = if req.password.is_some() {
         "user.update_with_password_change"
+    } else if req.role.is_some() {
+        "user.update_with_role_change"
     } else {
         "user.update"
     };

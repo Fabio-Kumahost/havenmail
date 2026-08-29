@@ -183,6 +183,11 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/system/fail2ban/unban", post(fail2ban::unban))
         .route("/api/v1/system/backup", get(backup::get_status))
         .route("/api/v1/system/backup/trigger", post(backup::trigger))
+        .route(
+            "/api/v1/system/backup/:filename",
+            delete(backup::delete_backup),
+        )
+        .route("/api/v1/users", get(users::list_all_users))
         .route("/api/v1/audit-log", get(audit::list_audit_log))
         .route("/api/v1/audit-log/actions", get(audit::list_audit_actions))
         .route(

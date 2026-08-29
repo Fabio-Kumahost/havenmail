@@ -170,6 +170,22 @@ enum Command {
         #[arg(long, default_value = "/var/lib/havenmail/backup-status.json")]
         status_file: PathBuf,
     },
+    /// Löscht ein einzelnes Backup-Archiv. `--request-file` enthält den
+    /// Dateinamen (von der API validiert und geschrieben, siehe
+    /// routes/backup.rs) — läuft als root über havenmail-backup-delete.path,
+    /// da /var/backups/havenmail für den havenmail-Systembenutzer nur
+    /// lesbar ist (siehe backup_steps.sh, Kommentar zu 0750 root:havenmail).
+    /// Schreibt die Historie in derselben Statusdatei wie BackupRun neu,
+    /// damit die Löschung sofort im Admin-Panel sichtbar ist statt erst
+    /// nach dem nächsten Backup-Lauf.
+    BackupDelete {
+        #[arg(long)]
+        request_file: PathBuf,
+        #[arg(long, default_value = "/var/backups/havenmail")]
+        backup_dir: PathBuf,
+        #[arg(long, default_value = "/var/lib/havenmail/backup-status.json")]
+        status_file: PathBuf,
+    },
     /// Prüft kritische Zustände (TLS-Ablauf, Speicherplatz, Dienststatus je
     /// orchestriertem Dienst, letztes Backup) und schickt bei
     /// Zustandswechseln bzw. andauernden Problemen (Erinnerung höchstens
@@ -349,6 +365,13 @@ async fn main() {
             backup_dir,
             status_file,
         } => backup_run(&backup_script, &backup_dir, &status_file)
+            .await
+            .map_err(|e| e.to_string()),
+        Command::BackupDelete {
+            request_file,
+            backup_dir,
+            status_file,
+        } => backup_delete(&request_file, &backup_dir, &status_file)
             .await
             .map_err(|e| e.to_string()),
         Command::NotifyCheck {
@@ -699,6 +722,60 @@ async fn backup_run(
         return Err(format!("backup.sh fehlgeschlagen: {stderr}"));
     }
     Ok(status)
+}
+
+/// Löscht das in `request_file` genannte Archiv aus `backup_dir` und
+/// schreibt die Historie in `status_file` neu (der `last_run`-Teil bleibt
+/// unangetastet — die letzte Backup-Ausführung ändert sich durch eine
+/// Löschung nicht). Der Dateiname wird erneut gegen
+/// `is_valid_backup_filename` geprüft, obwohl die API das schon tut — die
+/// Trigger-Datei ist die einzige Eingabe, der dieser root-laufende Prozess
+/// vertraut, und soll nicht blind auf die Korrektheit eines anderen
+/// Prozesses angewiesen sein (Verteidigung in der Tiefe, wie bei
+/// fail2ban_unban/mail_queue::request_delete).
+async fn backup_delete(
+    request_file: &std::path::Path,
+    backup_dir: &std::path::Path,
+    status_file: &std::path::Path,
+) -> Result<Value, String> {
+    let filename = std::fs::read_to_string(request_file)
+        .map_err(|e| e.to_string())?
+        .trim()
+        .to_string();
+    if !havenmail_core::validation::is_valid_backup_filename(&filename) {
+        return Err(format!("ungültiger Backup-Dateiname: {filename}"));
+    }
+
+    let target = backup_dir.join(&filename);
+    // Zusätzlich zur Zeichen-Whitelist: der aufgelöste Pfad muss tatsächlich
+    // direkt in backup_dir liegen (keine Symlink-Überraschungen).
+    let canonical_dir = std::fs::canonicalize(backup_dir).map_err(|e| e.to_string())?;
+    match target.parent().map(std::fs::canonicalize) {
+        Some(Ok(parent)) if parent == canonical_dir => {}
+        _ => return Err("Zielpfad außerhalb des Backup-Verzeichnisses".to_string()),
+    }
+
+    if !target.is_file() {
+        return Err(format!("Backup nicht gefunden: {filename}"));
+    }
+    std::fs::remove_file(&target).map_err(|e| e.to_string())?;
+
+    // last_run unverändert übernehmen, nur die Historie (= Plattenrealität)
+    // neu einlesen — siehe list_backup_history-Kommentar oben.
+    let existing_last_run = std::fs::read_to_string(status_file)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|v| v.get("last_run").cloned())
+        .unwrap_or(Value::Null);
+    let history = list_backup_history(backup_dir);
+    let status = json!({ "last_run": existing_last_run, "history": history });
+    std::fs::write(
+        status_file,
+        serde_json::to_string_pretty(&status).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+
+    Ok(json!({ "status": "deleted", "filename": filename }))
 }
 
 /// Listet vorhandene Archive nach Havenmails eigenem Namensschema

@@ -1,0 +1,9 @@
+[Unit]
+Description=Beobachtet die Backup-Loeschungs-Trigger-Datei der Control-Plane-API
+
+[Path]
+PathModified=/var/lib/havenmail/backup-delete-request
+Unit=havenmail-backup-delete.service
+
+[Install]
+WantedBy=multi-user.target
