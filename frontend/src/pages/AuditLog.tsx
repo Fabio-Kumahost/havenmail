@@ -44,7 +44,14 @@ export default function AuditLog() {
     return {
       action: actionFilter || undefined,
       since: since ? new Date(since).toISOString() : undefined,
-      until: until ? new Date(until).toISOString() : undefined,
+      // `until` kommt aus einem reinen Datumsfeld (kein Uhrzeit-Anteil) und
+      // würde als "00:00:00 UTC dieses Tages" interpretiert; das Backend
+      // filtert mit `created_at <= until` (routes/audit.rs), also fiele der
+      // gesamte gewählte Endtag aus der Auswahl heraus. Auf das Tagesende
+      // hochsetzen, damit "Bis: 30.08." tatsächlich bis einschließlich
+      // dieses Tages zeigt — konsistent mit `since`, das ebenfalls als
+      // UTC-Tagesbeginn interpretiert wird.
+      until: until ? new Date(`${until}T23:59:59.999Z`).toISOString() : undefined,
       beforeSeq,
       limit: PAGE_SIZE,
     }

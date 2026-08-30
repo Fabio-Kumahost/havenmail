@@ -77,14 +77,48 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return data as T
 }
 
-async function tryRefresh(): Promise<boolean> {
+/** Vom Login-Formular ungenutzt — signalisiert AuthContext, dass die
+ *  Sitzung serverseitig für tot erklärt wurde (abgelaufener/widerrufener
+ *  Refresh-Token), damit sie den React-`loggedIn`-State nachzieht und
+ *  RequireAuth zu /login umleitet. api.ts selbst kennt AuthContext nicht
+ *  (kein Hook, reines Modul) — ein DOM-Event ist die einfachste
+ *  Entkopplung, ganz ohne Callback-Registrierung von außen. */
+export const AUTH_EXPIRED_EVENT = 'havenmail:auth-expired'
+
+// Mehrere Requests, deren Access-Token gleichzeitig abgelaufen ist (z. B.
+// eine Seite, die beim Mount mehrere API-Aufrufe parallel feuert), würden
+// sonst alle gleichzeitig tryRefresh() aufrufen. Der Refresh-Token wird
+// serverseitig beim ersten erfolgreichen Refresh rotiert/invalidiert
+// (routes/auth.rs) — jeder weitere parallele Refresh-Versuch mit dem alten
+// Token schlägt dann fälschlich fehl, obwohl die Sitzung gerade erst
+// erneuert wurde. Ein geteiltes In-Flight-Promise sorgt dafür, dass alle
+// gleichzeitigen Aufrufer auf denselben (einzigen) Refresh warten.
+let refreshInFlight: Promise<boolean> | null = null
+
+function tryRefresh(): Promise<boolean> {
+  if (!refreshInFlight) {
+    refreshInFlight = doRefresh().finally(() => {
+      refreshInFlight = null
+    })
+  }
+  return refreshInFlight
+}
+
+async function doRefresh(): Promise<boolean> {
   try {
     const res = await fetch(`${API_BASE}/api/v1/auth/refresh`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ refresh_token: refreshToken }),
     })
-    if (!res.ok) return false
+    if (!res.ok) {
+      // Server lehnt den Refresh-Token explizit ab (abgelaufen/widerrufen) —
+      // anders als ein Netzwerkfehler unten (transient, könnte beim
+      // nächsten Versuch klappen) ist die Sitzung damit endgültig tot.
+      clearTokens()
+      window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT))
+      return false
+    }
     const data = await res.json()
     setTokens(data.access_token, data.refresh_token)
     return true
@@ -569,9 +603,18 @@ export const api = {
   },
   mailQueue: {
     list: () => request<QueueEntry[]>('GET', '/api/v1/system/mail-queue'),
+    // Löschung läuft asynchron über ein root-eigenes systemd-Path-Unit
+    // (siehe routes/mail_queue.rs) — "pending" heißt, die Löschanfrage
+    // wurde entgegengenommen, aber die kurze serverseitige
+    // Verifikationswartezeit hat den Eintrag noch nicht wirklich weg
+    // gefunden, nicht "fehlgeschlagen".
     deleteOne: (queueId: string) =>
-      request<{ status: string }>('DELETE', `/api/v1/system/mail-queue/${queueId}`),
-    deleteAll: () => request<{ status: string }>('DELETE', '/api/v1/system/mail-queue'),
+      request<{ status: 'deleted' | 'pending' }>('DELETE', `/api/v1/system/mail-queue/${queueId}`),
+    deleteAll: () =>
+      request<{ status: 'deleted' | 'pending' | 'already_empty'; removed?: number; remaining?: number }>(
+        'DELETE',
+        '/api/v1/system/mail-queue',
+      ),
   },
   fail2ban: {
     status: () => request<Fail2banStatus>('GET', '/api/v1/system/fail2ban'),

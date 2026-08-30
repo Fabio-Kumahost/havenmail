@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { useAuth } from '../AuthContext'
 import { useBranding } from '../BrandingContext'
@@ -249,6 +249,13 @@ function GlobalSearch() {
   const [results, setResults] = useState<SearchResult[]>([])
   const [open, setOpen] = useState(false)
   const [searching, setSearching] = useState(false)
+  // Der Debounce-Timer allein verhindert nur, dass jeder Tastendruck einen
+  // eigenen Request feuert — er schützt nicht davor, dass eine ältere
+  // Anfrage langsamer zurückkommt als eine neuere (z. B. ein kurzer
+  // Latenz-Ausreißer) und deren Ergebnisse dann die frischeren überschreibt.
+  // latestQuery hält fest, wonach *aktuell* gesucht wird; eine Antwort auf
+  // eine inzwischen überholte Anfrage wird verworfen.
+  const latestQuery = useRef('')
 
   useEffect(() => {
     if (query.trim().length < 2) {
@@ -257,14 +264,21 @@ function GlobalSearch() {
     }
     setSearching(true)
     const timer = setTimeout(() => {
+      const q = query.trim()
+      latestQuery.current = q
       api
-        .search(query.trim())
+        .search(q)
         .then((r) => {
+          if (latestQuery.current !== q) return
           setResults(r)
           setOpen(true)
         })
-        .catch(() => setResults([]))
-        .finally(() => setSearching(false))
+        .catch(() => {
+          if (latestQuery.current === q) setResults([])
+        })
+        .finally(() => {
+          if (latestQuery.current === q) setSearching(false)
+        })
     }, 250)
     return () => clearTimeout(timer)
   }, [query])
