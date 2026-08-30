@@ -1,10 +1,13 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
-import { useParams } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
 import {
   api,
   type Domain,
   type User,
   type Alias,
+  type Forward,
+  type DistributionList,
+  type VacationResponder,
   type DnsRecommendations,
   type DnsCheckResult,
   type DkimKeyEntry,
@@ -114,6 +117,153 @@ function RatelimitOverrideSection({
   )
 }
 
+/**
+ * Domain-Stammdaten bearbeiten + löschen (routes/domains.rs::update_domain/
+ * delete_domain) — bisher gab es dafür trotz vollständig implementiertem
+ * Backend keinerlei UI: weder Aktivieren/Deaktivieren noch Catch-all
+ * setzen/entfernen noch Quota ändern noch Löschen war über das Panel
+ * möglich. Löschen ist serverseitig auf super_admin beschränkt (kaskadiert
+ * auf Benutzer/Aliase); domain_admin bekommt beim Versuch ganz normal ein
+ * 403 zurück — kein Client-seitiges Rollen-Gating nötig, das Panel zeigt
+ * ohnehin an keiner Stelle die eigene Rolle an (kein JWT-Decoding, siehe
+ * api.ts).
+ */
+function DomainSettingsSection({
+  domain,
+  onReload,
+  onError,
+}: {
+  domain: Domain
+  onReload: () => void
+  onError: (msg: string) => void
+}) {
+  const navigate = useNavigate()
+  const [isActive, setIsActive] = useState(domain.is_active)
+  const [catchAllEnabled, setCatchAllEnabled] = useState(domain.catch_all_enabled)
+  const [catchAllTarget, setCatchAllTarget] = useState(domain.catch_all_target ?? '')
+  // Quota in MB statt Bytes im Formularfeld — nutzerfreundlicher, das
+  // Backend erwartet weiterhin Bytes (siehe UpdateDomainRequest).
+  const [quotaMb, setQuotaMb] = useState(
+    domain.quota_bytes != null ? String(Math.round(domain.quota_bytes / (1024 * 1024))) : '',
+  )
+  const [submitting, setSubmitting] = useState(false)
+  const [success, setSuccess] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+
+  useEffect(() => {
+    setIsActive(domain.is_active)
+    setCatchAllEnabled(domain.catch_all_enabled)
+    setCatchAllTarget(domain.catch_all_target ?? '')
+    setQuotaMb(domain.quota_bytes != null ? String(Math.round(domain.quota_bytes / (1024 * 1024))) : '')
+  }, [domain])
+
+  async function onSubmit(e: FormEvent) {
+    e.preventDefault()
+    setSuccess(false)
+    if (catchAllEnabled && catchAllTarget.trim() === '') {
+      onError('Catch-all-Ziel erforderlich, wenn Catch-all aktiviert ist.')
+      return
+    }
+    setSubmitting(true)
+    try {
+      // Zwei getrennte Aufrufe: quota_bytes über den dedizierten
+      // Quota-Endpunkt (einziger Weg, ein gesetztes Quota auch wieder auf
+      // "unbegrenzt" zurückzusetzen, siehe api.ts-Kommentar bei
+      // updateQuota), Rest über das allgemeine PATCH.
+      await Promise.all([
+        api.domains.update(domain.id, {
+          is_active: isActive,
+          catch_all_enabled: catchAllEnabled,
+          catch_all_target: catchAllEnabled ? catchAllTarget.trim() : null,
+        }),
+        api.domains.updateQuota(
+          domain.id,
+          quotaMb.trim() === '' ? null : Math.round(Number(quotaMb) * 1024 * 1024),
+        ),
+      ])
+      setSuccess(true)
+      onReload()
+    } catch (err) {
+      onError(err instanceof ApiError ? err.message : 'Speichern fehlgeschlagen')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  async function onDelete() {
+    if (
+      !window.confirm(
+        `Domain "${domain.name}" wirklich löschen? Alle Postfächer und Aliase dieser Domain werden unwiderruflich gelöscht.`,
+      )
+    ) {
+      return
+    }
+    setDeleting(true)
+    try {
+      await api.domains.delete(domain.id)
+      navigate('/domains')
+    } catch (err) {
+      onError(err instanceof ApiError ? err.message : 'Löschen fehlgeschlagen')
+      setDeleting(false)
+    }
+  }
+
+  return (
+    <section className="card">
+      <h2>Domain-Einstellungen</h2>
+      <form
+        className="inline-form"
+        onSubmit={onSubmit}
+        style={{ flexDirection: 'column', alignItems: 'stretch', maxWidth: '32rem' }}
+      >
+        <label className="checkbox-field">
+          <input type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />
+          Domain aktiv
+        </label>
+        <label className="checkbox-field">
+          <input
+            type="checkbox"
+            checked={catchAllEnabled}
+            onChange={(e) => setCatchAllEnabled(e.target.checked)}
+          />
+          Catch-all aktiv
+        </label>
+        {catchAllEnabled && (
+          <label>
+            Catch-all-Zieladresse
+            <input
+              type="text"
+              placeholder="postfach@example.org"
+              value={catchAllTarget}
+              onChange={(e) => setCatchAllTarget(e.target.value)}
+              required
+            />
+          </label>
+        )}
+        <label>
+          Domain-Quota in MB (leer = unbegrenzt)
+          <input
+            type="number"
+            min={0}
+            placeholder="unbegrenzt"
+            value={quotaMb}
+            onChange={(e) => setQuotaMb(e.target.value)}
+          />
+        </label>
+        {success && <p className="badge badge-ready">Gespeichert</p>}
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <button type="submit" disabled={submitting}>
+            {submitting ? 'Speichere…' : 'Speichern'}
+          </button>
+          <button type="button" className="btn-danger" onClick={onDelete} disabled={deleting}>
+            {deleting ? 'Lösche…' : 'Domain löschen'}
+          </button>
+        </div>
+      </form>
+    </section>
+  )
+}
+
 function formatBytes(bytes: number | null | undefined): string {
   if (bytes == null) return '—'
   if (bytes < 1024) return `${bytes} B`
@@ -132,6 +282,7 @@ export default function DomainDetail() {
   const [domain, setDomain] = useState<Domain | null>(null)
   const [users, setUsers] = useState<User[]>([])
   const [aliases, setAliases] = useState<Alias[]>([])
+  const [distributionLists, setDistributionLists] = useState<DistributionList[]>([])
   const [storageById, setStorageById] = useState<Record<string, number | null>>({})
   const [error, setError] = useState<string | null>(null)
 
@@ -140,6 +291,7 @@ export default function DomainDetail() {
     api.domains.get(domainId).then(setDomain).catch(() => {})
     api.users.list(domainId).then(setUsers).catch(() => {})
     api.aliases.list(domainId).then(setAliases).catch(() => {})
+    api.distributionLists.list(domainId).then(setDistributionLists).catch(() => {})
     // Separater, langsamerer Aufruf (du -sb pro Mailbox) — soll die
     // schnelle Benutzerliste oben nicht blockieren, siehe
     // routes/users.rs::get_users_storage.
@@ -245,12 +397,110 @@ export default function DomainDetail() {
         </div>
       </section>
 
+      <section className="card">
+        <h2>Verteilerlisten</h2>
+        <p className="muted">
+          Eine Adresse, die an mehrere Ziele gleichzeitig zustellt (z. B. team@domain.org an mehrere
+          Postfächer) — anders als ein Alias mit mehreren Zielen eine eigenständige Ressource mit
+          eigener Mitgliederliste (siehe routes/distribution_lists.rs).
+        </p>
+        <DistributionListForm domainId={domainId} onCreated={reload} onError={setError} />
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Adresse</th>
+                <th>Mitglieder</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {distributionLists.map((l) => (
+                <tr key={l.id}>
+                  <td>{l.address}</td>
+                  <td>{l.members.join(', ')}</td>
+                  <td>
+                    <button
+                      className="btn-danger"
+                      onClick={() =>
+                        api.distributionLists
+                          .delete(l.id)
+                          .then(reload)
+                          .catch((err) => setError(err instanceof ApiError ? err.message : 'Fehler'))
+                      }
+                    >
+                      Löschen
+                    </button>
+                  </td>
+                </tr>
+              ))}
+              {distributionLists.length === 0 && (
+                <tr>
+                  <td colSpan={3} className="muted">
+                    Keine Verteilerlisten.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {domain && <DomainSettingsSection domain={domain} onReload={reload} onError={setError} />}
+
       {domain && (
         <RatelimitOverrideSection domain={domain} onReload={reload} onError={setError} />
       )}
 
       <DnsSection domainId={domainId} onError={setError} />
     </div>
+  )
+}
+
+function DistributionListForm({
+  domainId,
+  onCreated,
+  onError,
+}: {
+  domainId: string
+  onCreated: () => void
+  onError: (msg: string) => void
+}) {
+  const [address, setAddress] = useState('')
+  const [membersInput, setMembersInput] = useState('')
+
+  async function onSubmit(e: FormEvent) {
+    e.preventDefault()
+    const members = membersInput
+      .split(',')
+      .map((m) => m.trim())
+      .filter(Boolean)
+    if (members.length === 0) {
+      onError('Mindestens ein Mitglied erforderlich.')
+      return
+    }
+    try {
+      await api.distributionLists.create(domainId, address, members)
+      setAddress('')
+      setMembersInput('')
+      onCreated()
+    } catch (err) {
+      onError(err instanceof ApiError ? err.message : 'Anlegen fehlgeschlagen')
+    }
+  }
+
+  return (
+    <form className="inline-form" onSubmit={onSubmit}>
+      <input placeholder="team@example.org" value={address} onChange={(e) => setAddress(e.target.value)} required />
+      <input
+        placeholder="ziel1@example.org, ziel2@example.org"
+        value={membersInput}
+        onChange={(e) => setMembersInput(e.target.value)}
+        required
+        style={{ minWidth: '18rem' }}
+      />
+      <button type="submit">Verteilerliste anlegen</button>
+    </form>
   )
 }
 
@@ -267,11 +517,18 @@ function UserRow({
   onReload: () => void
   onError: (msg: string) => void
 }) {
-  const [changingPassword, setChangingPassword] = useState(false)
+  // Nur ein Zusatz-Panel gleichzeitig offen (statt eines eigenen Booleans
+  // je Panel) — hält die Tabelle übersichtlich, jetzt wo mit Weiterleitung
+  // und Abwesenheitsnotiz zwei weitere dazugekommen sind.
+  const [openPanel, setOpenPanel] = useState<'password' | 'forward' | 'vacation' | null>(null)
   const [newPassword, setNewPassword] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [changingRole, setChangingRole] = useState(false)
   const minLength = usePasswordMinLength()
+
+  function togglePanel(panel: 'password' | 'forward' | 'vacation') {
+    setOpenPanel((current) => (current === panel ? null : panel))
+  }
 
   async function onSavePassword(e: FormEvent) {
     e.preventDefault()
@@ -279,7 +536,7 @@ function UserRow({
     try {
       await api.users.update(user.id, { password: newPassword })
       setNewPassword('')
-      setChangingPassword(false)
+      setOpenPanel(null)
     } catch (err) {
       onError(err instanceof ApiError ? err.message : 'Passwort ändern fehlgeschlagen')
     } finally {
@@ -319,9 +576,15 @@ function UserRow({
           </span>
         </td>
         <td className="muted">{formatBytes(storageBytes)}</td>
-        <td style={{ display: 'flex', gap: '0.5rem' }}>
-          <button onClick={() => setChangingPassword((v) => !v)}>
-            {changingPassword ? 'Abbrechen' : 'Passwort ändern'}
+        <td style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <button onClick={() => togglePanel('password')}>
+            {openPanel === 'password' ? 'Abbrechen' : 'Passwort ändern'}
+          </button>
+          <button onClick={() => togglePanel('forward')}>
+            {openPanel === 'forward' ? 'Schließen' : 'Weiterleitung'}
+          </button>
+          <button onClick={() => togglePanel('vacation')}>
+            {openPanel === 'vacation' ? 'Schließen' : 'Abwesenheit'}
           </button>
           <button
             className="btn-danger"
@@ -336,7 +599,7 @@ function UserRow({
           </button>
         </td>
       </tr>
-      {changingPassword && (
+      {openPanel === 'password' && (
         <tr>
           <td colSpan={5}>
             <form className="inline-form" onSubmit={onSavePassword} style={{ margin: 0 }}>
@@ -356,7 +619,194 @@ function UserRow({
           </td>
         </tr>
       )}
+      {openPanel === 'forward' && (
+        <tr>
+          <td colSpan={5}>
+            <ForwardsPanel userId={user.id} onError={onError} />
+          </td>
+        </tr>
+      )}
+      {openPanel === 'vacation' && (
+        <tr>
+          <td colSpan={5}>
+            <VacationPanel userId={user.id} onError={onError} />
+          </td>
+        </tr>
+      )}
     </>
+  )
+}
+
+/**
+ * Weiterleitungen eines einzelnen Postfachs, aufklappbar in dessen
+ * UserRow — Backend (routes/forwards.rs) unterstützt Anlegen/Löschen samt
+ * Mail-Loop-Schutz seit Längerem, dafür gab es bisher gar keine UI.
+ */
+function ForwardsPanel({ userId, onError }: { userId: string; onError: (msg: string) => void }) {
+  const [forwards, setForwards] = useState<Forward[] | null>(null)
+  const [target, setTarget] = useState('')
+  const [keepCopy, setKeepCopy] = useState(true)
+  const [submitting, setSubmitting] = useState(false)
+  const [deletingId, setDeletingId] = useState<string | null>(null)
+
+  function reload() {
+    api.forwards
+      .list(userId)
+      .then(setForwards)
+      .catch((err) => onError(err instanceof ApiError ? err.message : 'Weiterleitungen konnten nicht geladen werden'))
+  }
+  useEffect(reload, [userId])
+
+  async function onCreate(e: FormEvent) {
+    e.preventDefault()
+    setSubmitting(true)
+    try {
+      await api.forwards.create(userId, target, keepCopy)
+      setTarget('')
+      reload()
+    } catch (err) {
+      onError(err instanceof ApiError ? err.message : 'Weiterleitung anlegen fehlgeschlagen')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  async function onDelete(id: string) {
+    setDeletingId(id)
+    try {
+      await api.forwards.delete(id)
+      reload()
+    } catch (err) {
+      onError(err instanceof ApiError ? err.message : 'Löschen fehlgeschlagen')
+    } finally {
+      setDeletingId(null)
+    }
+  }
+
+  return (
+    <div style={{ padding: '0.75rem 0' }}>
+      {forwards === null && <p className="muted" style={{ margin: 0 }}>Lädt…</p>}
+      {forwards && forwards.length > 0 && (
+        <ul style={{ margin: '0 0 0.75rem', paddingLeft: '1.1rem' }}>
+          {forwards.map((f) => (
+            <li key={f.id} style={{ marginBottom: '0.25rem' }}>
+              {f.target_address} {f.keep_copy && <span className="muted">(Kopie bleibt im Postfach)</span>}{' '}
+              <button className="btn-danger" onClick={() => onDelete(f.id)} disabled={deletingId === f.id}>
+                {deletingId === f.id ? 'Lösche…' : 'Löschen'}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {forwards && forwards.length === 0 && (
+        <p className="muted" style={{ marginTop: 0 }}>Keine Weiterleitung eingerichtet.</p>
+      )}
+      <form className="inline-form" onSubmit={onCreate} style={{ margin: 0 }}>
+        <input
+          type="email"
+          placeholder="ziel@example.org"
+          value={target}
+          onChange={(e) => setTarget(e.target.value)}
+          required
+        />
+        <label className="checkbox-field">
+          <input type="checkbox" checked={keepCopy} onChange={(e) => setKeepCopy(e.target.checked)} />
+          Kopie im Postfach behalten
+        </label>
+        <button type="submit" disabled={submitting}>
+          {submitting ? 'Lege an…' : 'Weiterleitung anlegen'}
+        </button>
+      </form>
+    </div>
+  )
+}
+
+/**
+ * Admin-verwaltete Abwesenheitsnotiz — dasselbe Formular wie
+ * Account.tsx::VacationSection, aber über die :user_id-Endpunkte
+ * (routes/vacation.rs), damit ein domain_admin/super_admin die Notiz im
+ * Namen eines anderen Postfachs setzen kann (z. B. beim Offboarding).
+ */
+function VacationPanel({ userId, onError }: { userId: string; onError: (msg: string) => void }) {
+  const [vacation, setVacation] = useState<VacationResponder | null>(null)
+  const [enabled, setEnabled] = useState(false)
+  const [subject, setSubject] = useState('')
+  const [message, setMessage] = useState('')
+  const [startDate, setStartDate] = useState('')
+  const [endDate, setEndDate] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [success, setSuccess] = useState(false)
+
+  useEffect(() => {
+    api.vacation
+      .get(userId)
+      .then((v) => {
+        setVacation(v)
+        setEnabled(v.enabled)
+        setSubject(v.subject)
+        setMessage(v.message)
+        setStartDate(v.start_date ?? '')
+        setEndDate(v.end_date ?? '')
+      })
+      .catch((err) => onError(err instanceof ApiError ? err.message : 'Abwesenheitsnotiz konnte nicht geladen werden'))
+  }, [userId])
+
+  async function onSubmit(e: FormEvent) {
+    e.preventDefault()
+    setSuccess(false)
+    setSubmitting(true)
+    try {
+      const updated = await api.vacation.update(userId, {
+        enabled,
+        subject,
+        message,
+        start_date: startDate.trim() === '' ? null : startDate,
+        end_date: endDate.trim() === '' ? null : endDate,
+      })
+      setVacation(updated)
+      setSuccess(true)
+    } catch (err) {
+      onError(err instanceof ApiError ? err.message : 'Speichern fehlgeschlagen')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  if (!vacation) return <p className="muted" style={{ margin: 0 }}>Lädt…</p>
+
+  return (
+    <form
+      className="inline-form"
+      onSubmit={onSubmit}
+      style={{ flexDirection: 'column', alignItems: 'stretch', maxWidth: '32rem', margin: '0.75rem 0' }}
+    >
+      <label className="checkbox-field">
+        <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+        Aktiv
+      </label>
+      <label>
+        Betreff
+        <input type="text" value={subject} onChange={(e) => setSubject(e.target.value)} required maxLength={200} />
+      </label>
+      <label>
+        Nachricht
+        <textarea value={message} onChange={(e) => setMessage(e.target.value)} rows={4} maxLength={8000} />
+      </label>
+      <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
+        <label style={{ flex: '1 1 10rem' }}>
+          Von (optional)
+          <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+        </label>
+        <label style={{ flex: '1 1 10rem' }}>
+          Bis (optional)
+          <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
+        </label>
+      </div>
+      {success && <p className="badge badge-ready">Gespeichert und angewendet</p>}
+      <button type="submit" disabled={submitting} style={{ alignSelf: 'flex-start' }}>
+        {submitting ? 'Speichere…' : 'Speichern'}
+      </button>
+    </form>
   )
 }
 

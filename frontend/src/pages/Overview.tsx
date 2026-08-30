@@ -102,7 +102,10 @@ export default function Overview() {
                       </td>
                       <td>{e.user_count}</td>
                       <td>{formatBytes(e.storage_bytes)}</td>
-                      <td className="muted">{e.quota_bytes ? formatBytes(e.quota_bytes) : 'unbegrenzt'}</td>
+                      {/* != null statt Truthiness-Check: eine Domain mit bewusst
+                          gesetztem quota_bytes = 0 (gesperrt) soll nicht als
+                          "unbegrenzt" erscheinen — das genaue Gegenteil. */}
+                      <td className="muted">{e.quota_bytes != null ? formatBytes(e.quota_bytes) : 'unbegrenzt'}</td>
                     </tr>
                   ))}
                   {entries.length === 0 && (

@@ -1,5 +1,13 @@
-import { createContext, useContext, useState, type ReactNode } from 'react'
-import { api, setTokens, clearTokens, isAuthenticated, isTotpRequired, ApiError } from './api'
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import {
+  api,
+  setTokens,
+  clearTokens,
+  isAuthenticated,
+  isTotpRequired,
+  ApiError,
+  AUTH_EXPIRED_EVENT,
+} from './api'
 
 interface AuthContextValue {
   loggedIn: boolean
@@ -19,6 +27,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // fälschlich als "ausgeloggt" starten, bevor RequireAuth überhaupt
   // einen API-Call machen konnte.
   const [loggedIn, setLoggedIn] = useState(isAuthenticated())
+
+  // api.ts erkennt einen endgültig toten Refresh-Token (abgelaufen/
+  // widerrufen) beim nächsten fehlgeschlagenen Request und räumt die
+  // Tokens dort bereits auf — ohne diesen Listener bliebe `loggedIn` in
+  // diesem Context trotzdem "true" (er wird sonst nur von login()/logout()
+  // gesetzt), RequireAuth würde also nie zu /login umleiten und die Seite
+  // hinge in Endlos-Fehlermeldungen fest.
+  useEffect(() => {
+    function onAuthExpired() {
+      setLoggedIn(false)
+    }
+    window.addEventListener(AUTH_EXPIRED_EVENT, onAuthExpired)
+    return () => window.removeEventListener(AUTH_EXPIRED_EVENT, onAuthExpired)
+  }, [])
 
   async function login(email: string, password: string, totpCode?: string) {
     const result = await api.login(email, password, totpCode)

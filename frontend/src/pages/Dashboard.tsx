@@ -103,6 +103,7 @@ function MailQueueSection() {
   const [clearingAll, setClearingAll] = useState(false)
 
   function reload() {
+    setError(null)
     api.mailQueue
       .list()
       .then(setEntries)
@@ -116,11 +117,23 @@ function MailQueueSection() {
   }
   useEffect(reload, [])
 
+  // Der Trigger-Datei-Mechanismus (siehe routes/mail_queue.rs) löst
+  // asynchron aus; "pending" heißt, die kurze serverseitige Wartezeit
+  // reichte noch nicht, um die Löschung zu bestätigen — kein Fehlschlag.
+  // Statt sofort neu zu laden (der Eintrag wäre dann noch da und sähe wie
+  // eine rückgängig gemachte Löschung aus), kurz informieren und dem
+  // Path-Unit etwas mehr Zeit vor dem Reload geben.
   async function onDeleteOne(queueId: string) {
     setBusyId(queueId)
+    setError(null)
     try {
-      await api.mailQueue.deleteOne(queueId)
-      reload()
+      const result = await api.mailQueue.deleteOne(queueId)
+      if (result.status === 'pending') {
+        setError('Löschung läuft noch im Hintergrund — Liste wird gleich aktualisiert.')
+        setTimeout(reload, 2000)
+      } else {
+        reload()
+      }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Löschen fehlgeschlagen')
     } finally {
@@ -134,9 +147,17 @@ function MailQueueSection() {
       return
     }
     setClearingAll(true)
+    setError(null)
     try {
-      await api.mailQueue.deleteAll()
-      reload()
+      const result = await api.mailQueue.deleteAll()
+      if (result.status === 'pending') {
+        setError(
+          `Löschung läuft noch im Hintergrund (${result.remaining ?? '?'} verbleibend) — Liste wird gleich aktualisiert.`,
+        )
+        setTimeout(reload, 2000)
+      } else {
+        reload()
+      }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Leeren fehlgeschlagen')
     } finally {
@@ -220,7 +241,13 @@ export default function Dashboard() {
     api.metrics
       .range(range)
       .then(setPoints)
-      .catch(() => setError('Metriken konnten nicht geladen werden — nur für Administratoren mit vollem Systemzugriff sichtbar.'))
+      .catch((err: unknown) => {
+        if (err instanceof ApiError && err.status === 403) {
+          setError('Metriken sind nur für Administratoren mit vollem Systemzugriff sichtbar.')
+        } else {
+          setError('Metriken konnten nicht geladen werden.')
+        }
+      })
   }, [range])
 
   const latest = points && points.length > 0 ? points[points.length - 1] : null

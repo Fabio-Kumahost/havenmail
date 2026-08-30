@@ -52,6 +52,10 @@ pub fn router() -> Router<AppState> {
             patch(domains::update_ratelimit_override),
         )
         .route(
+            "/api/v1/domains/:domain_id/quota",
+            patch(domains::update_domain_quota),
+        )
+        .route(
             "/api/v1/domains/:domain_id/users",
             post(users::create_user).get(users::list_users),
         )
