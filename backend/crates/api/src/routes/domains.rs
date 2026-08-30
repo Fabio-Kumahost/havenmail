@@ -358,6 +358,16 @@ pub async fn update_domain_quota(
 
 /// Löschen ist destruktiv (kaskadiert auf Benutzer/Aliase) — bewusst nur
 /// `super_admin`, unabhängig vom sonst für ManageDomain reichenden Scope.
+///
+/// Protokolliert VOR dem eigentlichen Löschen, nicht danach: Löschen
+/// kaskadiert auf die Postfächer der Domain, und der löschende Actor kann
+/// selbst ein Postfach dieser Domain sein (z. B. ein super_admin-Konto, das
+/// in der zu löschenden Domain liegt) — würde man erst löschen und danach
+/// protokollieren, existiert `actor.user_id` zum Zeitpunkt des Audit-Log-
+/// Inserts nicht mehr und der Insert schlägt mit einem FK-Verstoß auf
+/// `audit_log.actor_id` fehl (live beobachtet: die Domain war zwar weg,
+/// aber ohne jede Spur im Audit-Log). Ein vorheriger Existenz-Check ersetzt
+/// den früheren `rows_affected() == 0`-Test.
 pub async fn delete_domain(
     State(state): State<AppState>,
     AuthUser(actor): AuthUser,
@@ -367,11 +377,11 @@ pub async fn delete_domain(
     if actor.role != Role::SuperAdmin {
         return Err(ApiError::Forbidden);
     }
-    let result = sqlx::query("DELETE FROM domains WHERE id = $1")
+    let exists: Option<Uuid> = sqlx::query_scalar("SELECT id FROM domains WHERE id = $1")
         .bind(domain_id)
-        .execute(&state.db)
+        .fetch_optional(&state.db)
         .await?;
-    if result.rows_affected() == 0 {
+    if exists.is_none() {
         return Err(ApiError::NotFound);
     }
 
@@ -381,11 +391,16 @@ pub async fn delete_domain(
         &headers,
         "domain.delete",
         &domain_id.to_string(),
-        None, // Domain bereits gelöscht — kein gültiger FK-Wert mehr
+        None, // Domain gleich weg — kein sinnvoller Scope mehr für spätere Filterung
         None,
         None,
     )
     .await;
+
+    sqlx::query("DELETE FROM domains WHERE id = $1")
+        .bind(domain_id)
+        .execute(&state.db)
+        .await?;
 
     Ok(Json(serde_json::json!({ "status": "deleted" })))
 }
