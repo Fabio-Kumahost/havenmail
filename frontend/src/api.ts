@@ -212,6 +212,23 @@ export interface Alias {
   is_active: boolean
 }
 
+/** Siehe routes/forwards.rs — Weiterleitung mit Mail-Loop-Schutz. */
+export interface Forward {
+  id: string
+  user_id: string
+  target_address: string
+  keep_copy: boolean
+  is_active: boolean
+}
+
+/** Siehe routes/distribution_lists.rs. */
+export interface DistributionList {
+  id: string
+  domain_id: string
+  address: string
+  members: string[]
+}
+
 export interface DnsEntry {
   record_type: string
   name: string
@@ -453,6 +470,14 @@ export const api = {
     // zurückgesetzt werden können (leeres Formularfeld = null), was das
     // allgemeine PATCH mit seiner "fehlt = unverändert"-Semantik nicht kann.
     // Beide Felder daher immer explizit mitschicken (Zahl oder null).
+    // Eigener Endpunkt statt Teil von `update()` — aus demselben Grund wie
+    // updateRatelimitOverride unten: `update()`s "fehlt = unverändert"-
+    // Semantik kann ein explizit gesendetes `null` nicht von einem
+    // weggelassenen Feld unterscheiden, ein einmal gesetztes Quota ließe
+    // sich darüber also nie wieder auf "unbegrenzt" zurücksetzen (siehe
+    // routes/domains.rs::update_domain_quota).
+    updateQuota: (id: string, quotaBytes: number | null) =>
+      request<Domain>('PATCH', `/api/v1/domains/${id}/quota`, { quota_bytes: quotaBytes }),
     updateRatelimitOverride: (
       id: string,
       perHour: number | null,
@@ -484,6 +509,42 @@ export const api = {
     create: (domainId: string, source: string, destinations: string[]) =>
       request<Alias>('POST', `/api/v1/domains/${domainId}/aliases`, { source, destinations }),
     delete: (id: string) => request<void>('DELETE', `/api/v1/aliases/${id}`),
+  },
+  forwards: {
+    list: (userId: string) => request<Forward[]>('GET', `/api/v1/users/${userId}/forwards`),
+    create: (userId: string, targetAddress: string, keepCopy: boolean) =>
+      request<Forward>('POST', `/api/v1/users/${userId}/forwards`, {
+        target_address: targetAddress,
+        keep_copy: keepCopy,
+      }),
+    delete: (id: string) => request<void>('DELETE', `/api/v1/forwards/${id}`),
+  },
+  distributionLists: {
+    list: (domainId: string) =>
+      request<DistributionList[]>('GET', `/api/v1/domains/${domainId}/distribution-lists`),
+    create: (domainId: string, address: string, members: string[]) =>
+      request<DistributionList>('POST', `/api/v1/domains/${domainId}/distribution-lists`, {
+        address,
+        members,
+      }),
+    delete: (id: string) => request<void>('DELETE', `/api/v1/distribution-lists/${id}`),
+  },
+  /** Admin-verwaltete Abwesenheitsnotiz (routes/vacation.rs) — Gegenstück zu
+   *  `api.account.{get,update}Vacation`, aber über `:user_id` statt "me",
+   *  für domain_admin/super_admin um im Namen eines anderen Postfachs
+   *  (z. B. beim Offboarding) die Notiz zu setzen. */
+  vacation: {
+    get: (userId: string) => request<VacationResponder>('GET', `/api/v1/users/${userId}/vacation`),
+    update: (
+      userId: string,
+      patch: {
+        enabled: boolean
+        subject: string
+        message: string
+        start_date: string | null
+        end_date: string | null
+      },
+    ) => request<VacationResponder>('PUT', `/api/v1/users/${userId}/vacation`, patch),
   },
   dns: {
     recommendations: (domainId: string) =>

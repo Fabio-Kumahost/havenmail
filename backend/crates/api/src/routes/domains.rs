@@ -295,6 +295,67 @@ pub async fn update_ratelimit_override(
     Ok(Json(domain))
 }
 
+/// Eigener Endpunkt statt Teil von `update_domain` — aus demselben Grund wie
+/// beim Rate-Limit-Override oben: `update_domain`s generisches PATCH hat
+/// "Feld fehlt = unverändert"-Semantik (`req.quota_bytes.or(current…)`), ein
+/// via JSON explizit gesendetes `null` deserialisiert aber ebenfalls zu
+/// `None` und ist von "Feld weggelassen" nicht unterscheidbar — ein einmal
+/// gesetztes Domain-Quota ließ sich über `update_domain` also nie wieder auf
+/// "unbegrenzt" zurücksetzen. Dieser Endpunkt erwartet `quota_bytes` daher
+/// immer explizit (Zahl oder `null`) und setzt es direkt, ganz ohne
+/// `.or(current…)`-Fallback.
+#[derive(Debug, Deserialize)]
+pub struct UpdateDomainQuotaRequest {
+    pub quota_bytes: Option<i64>,
+}
+
+pub async fn update_domain_quota(
+    State(state): State<AppState>,
+    AuthUser(actor): AuthUser,
+    Path(domain_id): Path<Uuid>,
+    headers: HeaderMap,
+    Json(req): Json<UpdateDomainQuotaRequest>,
+) -> ApiResult<Json<Domain>> {
+    if !actor.can(Action::ManageDomain, Some(domain_id)) {
+        return Err(ApiError::NotFound);
+    }
+
+    let current: Domain = sqlx::query_as(&format!(
+        "SELECT {DOMAIN_COLUMNS} FROM domains WHERE id = $1"
+    ))
+    .bind(domain_id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    let current_snapshot = serde_json::to_value(&current).ok();
+
+    let domain: Domain = sqlx::query_as(&format!(
+        r#"
+        UPDATE domains SET quota_bytes = $2
+        WHERE id = $1
+        RETURNING {DOMAIN_COLUMNS}
+        "#
+    ))
+    .bind(domain_id)
+    .bind(req.quota_bytes)
+    .fetch_one(&state.db)
+    .await?;
+
+    crate::audit_log::log(
+        &state,
+        &actor,
+        &headers,
+        "domain.update_quota",
+        &domain_id.to_string(),
+        Some(domain_id),
+        current_snapshot,
+        serde_json::to_value(&domain).ok(),
+    )
+    .await;
+
+    Ok(Json(domain))
+}
+
 /// Löschen ist destruktiv (kaskadiert auf Benutzer/Aliase) — bewusst nur
 /// `super_admin`, unabhängig vom sonst für ManageDomain reichenden Scope.
 pub async fn delete_domain(
